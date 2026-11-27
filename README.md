@@ -2,6 +2,13 @@
 
 A small tabbed browser built with Electron and plain JavaScript.
 
+<img width="500" height="400" alt="image" src="https://github.com/user-attachments/assets/5f34a003-1d20-4d54-8174-3201e424f955" />
+
+<img width="500" height="400" alt="image" src="https://github.com/user-attachments/assets/bdf6a401-d09c-423a-8990-bbbd76682d03" />
+
+<img width="500" height="400" alt="image" src="https://github.com/user-attachments/assets/a73cd0ea-17e1-481b-af0d-aa38cad0eff5" />
+
+
 ## Run
 1. Install Node.js (v18+).
 2. In this folder: `npm install`
