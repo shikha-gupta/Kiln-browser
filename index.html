@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Kiln</title>
+<style>
+  :root {
+    --bg: #e9edf2; --chrome: #dde3ea; --tab: #cfd7e0; --active: #ffffff;
+    --ink: #1c2530; --muted: #6a7788; --accent: #d4472b; --line: #c3ccd6;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; font: 13px/1.4 "Segoe UI", system-ui, sans-serif; color: var(--ink); background: var(--bg); }
+  body { display: flex; flex-direction: column; }
+  #tabs { display: flex; align-items: flex-end; gap: 2px; padding: 8px 8px 0; background: var(--chrome); }
+  .tab { display: flex; align-items: center; gap: 8px; min-width: 0; width: 200px; max-width: 220px; padding: 8px 10px; border-radius: 8px 8px 0 0; background: var(--tab); cursor: default; position: relative; }
+  .tab.active { background: var(--active); }
+  .tab img { width: 14px; height: 14px; flex: none; }
+  .tab .title { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .tab .close { border: 0; background: none; color: var(--muted); cursor: pointer; border-radius: 4px; width: 20px; height: 20px; }
+  .tab .close:hover { background: rgba(0,0,0,.1); color: var(--ink); }
+  .tab.loading::after { content: ""; position: absolute; left: 0; bottom: 0; height: 2px; width: 100%; background: var(--accent); animation: slide 1s linear infinite; transform-origin: left; }
+  @keyframes slide { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+  #newtab { border: 0; background: none; font-size: 18px; width: 30px; height: 30px; cursor: pointer; border-radius: 6px; color: var(--muted); margin-bottom: 2px; }
+  #newtab:hover { background: rgba(0,0,0,.08); }
+  #bar { display: flex; align-items: center; gap: 6px; padding: 6px 10px; background: var(--active); border-bottom: 1px solid var(--line); }
+  #bar button { border: 0; background: none; width: 30px; height: 30px; border-radius: 6px; cursor: pointer; font-size: 16px; color: var(--ink); }
+  #bar button:hover:not(:disabled) { background: var(--bg); }
+  #bar button:disabled { color: #b3bcc7; cursor: default; }
+  #url { flex: 1; height: 30px; border: 1px solid var(--line); border-radius: 15px; padding: 0 14px; font: inherit; background: var(--bg); color: var(--ink); }
+  #url:focus { outline: 2px solid var(--accent); outline-offset: -1px; background: #fff; }
+  #star.on { color: var(--accent); }
+  #marks { display: flex; gap: 4px; padding: 4px 10px; background: var(--active); border-bottom: 1px solid var(--line); overflow-x: auto; min-height: 30px; }
+  #marks:empty::before { content: "Click the star to bookmark a page."; color: var(--muted); padding: 3px 4px; }
+  .mark { border: 0; background: var(--bg); border-radius: 12px; padding: 3px 10px; cursor: pointer; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: inherit; color: var(--ink); }
+  .mark:hover { background: var(--tab); }
+  #views { flex: 1; position: relative; }
+  webview { position: absolute; inset: 0; display: none; }
+  webview.active { display: flex; }
+  .home { position: absolute; inset: 0; display: none; place-items: center; background: var(--bg); }
+  .home.active { display: grid; }
+  .home form { width: min(560px, 80%); }
+  .home h1 { font-size: 56px; margin: 0 0 18px; letter-spacing: -1px; }
+  .home h1 span { color: var(--accent); }
+  .home input { width: 100%; height: 46px; border: 1px solid var(--line); border-radius: 23px; padding: 0 20px; font-size: 15px; background: #fff; }
+  .home input:focus { outline: 2px solid var(--accent); }
+  #ctx { position: fixed; display: none; z-index: 10; background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 4px; box-shadow: 0 4px 14px rgba(0,0,0,.18); }
+  #ctx button { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 6px 14px; border-radius: 5px; font: inherit; cursor: pointer; color: var(--ink); }
+  #ctx button:hover { background: var(--bg); }
+  @media (prefers-reduced-motion: reduce) { .tab.loading::after { animation: none; } }
+</style>
+</head>
+<body>
+  <div id="tabs"><button id="newtab" title="New tab (Ctrl+T)">+</button></div>
+  <div id="bar">
+    <button id="back" title="Back" disabled>&#8592;</button>
+    <button id="fwd" title="Forward" disabled>&#8594;</button>
+    <button id="reload" title="Reload (Ctrl+R)">&#8635;</button>
+    <input id="url" placeholder="Search or enter address" spellcheck="false" autocomplete="off">
+    <button id="star" title="Bookmark this page">&#9734;</button>
+    <button id="devtools" title="Developer tools (F12)">&#128295;</button>
+  </div>
+  <div id="marks"></div>
+  <div id="views"></div>
+  <div id="ctx"></div>
+
+<script>
+const { ipcRenderer } = require('electron');
+const SEARCH = 'https://duckduckgo.com/?q=';
+const $ = (id) => document.getElementById(id);
+const tabsEl = $('tabs'), views = $('views'), urlEl = $('url');
+let tabs = [], activeId = null, nextId = 1;
+let bookmarks = JSON.parse(localStorage.getItem('kiln.bookmarks') || '[]');
+
+function toUrl(text) {
+  text = text.trim();
+  if (!text) return '';
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) return text;
+  if (/^localhost(:\d+)?(\/|$)/.test(text) || /^[^\s]+\.[a-z]{2,}(\/.*)?$/i.test(text)) return 'https://' + text;
+  return SEARCH + encodeURIComponent(text);
+}
+
+function newTab(url) {
+  const id = nextId++;
+  const tab = { id, title: 'New tab', icon: '', url: '' };
+
+  const el = document.createElement('div');
+  el.className = 'tab';
+  el.innerHTML = '<img alt="" hidden><span class="title">New tab</span><button class="close" title="Close tab">&times;</button>';
+  el.addEventListener('mousedown', (e) => { if (e.button === 1) closeTab(id); });
+  el.addEventListener('click', () => activate(id));
+  el.querySelector('.close').addEventListener('click', (e) => { e.stopPropagation(); closeTab(id); });
+  tabsEl.insertBefore(el, $('newtab'));
+
+  const home = document.createElement('div');
+  home.className = 'home';
+  home.innerHTML = '<form><h1>Kil<span>n</span></h1><input placeholder="Search or enter address" autofocus></form>';
+  home.querySelector('form').addEventListener('submit', (e) => { e.preventDefault(); navigate(toUrl(home.querySelector('input').value)); });
+  views.appendChild(home);
+
+  Object.assign(tab, { el, home, wv: null });
+  tabs.push(tab);
+  activate(id);
+  if (url) navigate(url, id);
+  else home.querySelector('input').focus();
+  return tab;
+}
+
+function ensureWebview(tab) {
+  if (tab.wv) return tab.wv;
+  const wv = document.createElement('webview');
+  wv.setAttribute('allowpopups', '');
+  wv.addEventListener('page-title-updated', (e) => { tab.title = e.title; render(); });
+  wv.addEventListener('page-favicon-updated', (e) => { tab.icon = e.favicons[0] || ''; render(); });
+  wv.addEventListener('did-start-loading', () => { tab.el.classList.add('loading'); });
+  wv.addEventListener('did-stop-loading', () => { tab.el.classList.remove('loading'); sync(); });
+  wv.addEventListener('did-navigate', () => sync());
+  wv.addEventListener('did-navigate-in-page', () => sync());
+  wv.addEventListener('context-menu', (e) => showMenu(wv, e.params));
+  wv.addEventListener('new-window', (e) => newTab(e.url));
+  wv.addEventListener('did-fail-load', (e) => {
+    if (e.errorCode === -3 || !e.isMainFrame) return;
+    wv.loadURL('data:text/html,' + encodeURIComponent(
+      '<body style="font:16px system-ui;padding:12vh 10vw;color:#1c2530"><h2>This page could not load</h2><p>' +
+      e.validatedURL.replace(/</g, '&lt;') + '</p><p>' + e.errorDescription + '. Check the address and your connection, then reload.</p>'));
+  });
+  views.appendChild(wv);
+  tab.wv = wv;
+  return wv;
+}
+
+function navigate(url, id = activeId) {
+  const tab = tabs.find((t) => t.id === id);
+  if (!tab || !url) return;
+  const wv = ensureWebview(tab);
+  tab.home.remove();
+  wv.src = url;
+  tab.url = url;
+  activate(id);
+}
+
+function activate(id) {
+  activeId = id;
+  render();
+  sync();
+}
+
+function closeTab(id) {
+  const i = tabs.findIndex((t) => t.id === id);
+  if (i < 0) return;
+  const [t] = tabs.splice(i, 1);
+  t.el.remove(); t.home.remove(); t.wv && t.wv.remove();
+  if (!tabs.length) return newTab();
+  if (activeId === id) activate(tabs[Math.min(i, tabs.length - 1)].id);
+}
+
+function current() { return tabs.find((t) => t.id === activeId); }
+
+function render() {
+  tabs.forEach((t) => {
+    const on = t.id === activeId;
+    t.el.classList.toggle('active', on);
+    t.home.classList.toggle('active', on);
+    if (t.wv) t.wv.classList.toggle('active', on);
+    t.el.querySelector('.title').textContent = t.title;
+    const img = t.el.querySelector('img');
+    img.hidden = !t.icon; if (t.icon) img.src = t.icon;
+  });
+}
+
+function sync() {
+  const t = current(); if (!t) return;
+  const wv = t.wv;
+  let ready = false;
+  try { ready = wv && wv.getURL(); } catch (e) {}
+  if (ready) {
+    t.url = wv.getURL();
+    $('back').disabled = !wv.canGoBack();
+    $('fwd').disabled = !wv.canGoForward();
+    if (document.activeElement !== urlEl) urlEl.value = t.url;
+  } else {
+    $('back').disabled = $('fwd').disabled = true;
+    urlEl.value = '';
+  }
+  $('star').classList.toggle('on', bookmarks.some((b) => b.url === t.url));
+  $('star').innerHTML = $('star').classList.contains('on') ? '&#9733;' : '&#9734;';
+}
+
+function drawMarks() {
+  const box = $('marks'); box.innerHTML = '';
+  bookmarks.forEach((b) => {
+    const btn = document.createElement('button');
+    btn.className = 'mark'; btn.textContent = b.title; btn.title = b.url + ' (right-click to remove)';
+    btn.onclick = () => navigate(b.url);
+    btn.oncontextmenu = (e) => { e.preventDefault(); bookmarks = bookmarks.filter((x) => x.url !== b.url); saveMarks(); };
+    box.appendChild(btn);
+  });
+}
+function saveMarks() { localStorage.setItem('kiln.bookmarks', JSON.stringify(bookmarks)); drawMarks(); sync(); }
+
+function toggleDevTools() {
+  const wv = current() && current().wv;
+  if (!wv) return;
+  if (wv.isDevToolsOpened()) wv.closeDevTools(); else wv.openDevTools();
+}
+ipcRenderer.on('toggle-devtools', toggleDevTools);
+
+const ctx = $('ctx');
+function showMenu(wv, p) {
+  const r = wv.getBoundingClientRect();
+  ctx.innerHTML = '';
+  const add = (label, fn) => {
+    const b = document.createElement('button');
+    b.textContent = label;
+    b.onclick = () => { ctx.style.display = 'none'; fn(); };
+    ctx.appendChild(b);
+  };
+  add('Back', () => wv.goBack());
+  add('Reload', () => wv.reload());
+  if (p.linkURL) add('Open link in new tab', () => newTab(p.linkURL));
+  add('Inspect element', () => { wv.openDevTools(); wv.inspectElement(p.x, p.y); });
+  ctx.style.left = (r.left + p.x) + 'px';
+  ctx.style.top = (r.top + p.y) + 'px';
+  ctx.style.display = 'block';
+}
+document.addEventListener('click', () => { ctx.style.display = 'none'; });
+window.addEventListener('blur', () => { ctx.style.display = 'none'; });
+
+$('devtools').onclick = toggleDevTools;
+$('newtab').onclick = () => newTab();
+$('back').onclick = () => current().wv && current().wv.goBack();
+$('fwd').onclick = () => current().wv && current().wv.goForward();
+$('reload').onclick = () => current().wv && current().wv.reload();
+$('star').onclick = () => {
+  const t = current(); if (!t || !t.url) return;
+  if (bookmarks.some((b) => b.url === t.url)) bookmarks = bookmarks.filter((b) => b.url !== t.url);
+  else bookmarks.push({ url: t.url, title: t.title });
+  saveMarks();
+};
+urlEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') { navigate(toUrl(urlEl.value)); urlEl.blur(); } });
+urlEl.addEventListener('focus', () => urlEl.select());
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'F12') { e.preventDefault(); toggleDevTools(); return; }
+  if (!(e.ctrlKey || e.metaKey)) return;
+  if (e.shiftKey && e.key.toLowerCase() === 'i') { e.preventDefault(); toggleDevTools(); return; }
+  const k = e.key.toLowerCase();
+  if (k === 't') { e.preventDefault(); newTab(); }
+  else if (k === 'w') { e.preventDefault(); closeTab(activeId); }
+  else if (k === 'l') { e.preventDefault(); urlEl.focus(); }
+  else if (k === 'r') { e.preventDefault(); $('reload').click(); }
+  else if (e.key === 'Tab') {
+    e.preventDefault();
+    const i = tabs.findIndex((t) => t.id === activeId);
+    activate(tabs[(i + (e.shiftKey ? tabs.length - 1 : 1)) % tabs.length].id);
+  }
+});
+
+drawMarks();
+newTab();
+</script>
+</body>
+</html>

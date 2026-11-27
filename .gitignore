@@ -1,0 +1,12 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+out/
+release/
+
+# OS & Logs
+.DS_Store
+Thumbs.db
+*.log

@@ -1,0 +1,24 @@
+{
+  "name": "kiln-browser",
+  "version": "1.0.0",
+  "description": "Kiln, a small tabbed web browser built with Electron",
+  "author": "Shikha",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder"
+  },
+  "devDependencies": {
+    "electron": "^33.0.0",
+    "electron-builder": "^25.0.0"
+  },
+  "build": {
+    "appId": "com.example.kiln",
+    "productName": "Kiln",
+    "files": ["main.js", "index.html", "package.json"],
+    "directories": { "output": "dist" },
+    "win": { "target": "nsis" },
+    "mac": { "target": "dmg", "category": "public.app-category.productivity" },
+    "linux": { "target": "AppImage", "category": "Network" }
+  }
+}
